@@ -1,0 +1,60 @@
+name: build-ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 整理文件结构
+        run: |
+          set -e
+          if [ ! -d Sources ]; then mkdir -p Sources; fi
+          for f in *.swift; do [ -f "$f" ] && mv "$f" Sources/ || true; done
+          for f in Info.plist *.entitlements; do [ -f "$f" ] && mv "$f" Sources/ || true; done
+          ls -R
+
+      - name: 安装 xcodegen 和 ldid
+        run: |
+          brew install xcodegen || true
+          brew install ldid || true
+          command -v ldid && ldid -v || echo "!! ldid 没装上"
+
+      - name: 生成 Xcode 工程
+        run: xcodegen generate
+
+      - name: 编译（不签名）
+        run: |
+          xcodebuild -project CleanQ.xcodeproj \
+            -scheme CleanQ \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: 打 ipa 并写入 entitlements
+        run: |
+          set -e
+          rm -rf Payload CleanQ.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/CleanQ.app Payload/
+          BIN=Payload/CleanQ.app/CleanQ
+          if command -v ldid >/dev/null 2>&1; then
+            ldid -SSources/CleanQ.entitlements "$BIN"
+            ldid -e "$BIN" || true
+          fi
+          zip -qry CleanQ.ipa Payload
+          ls -lh CleanQ.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CleanQ-ipa
+          path: CleanQ.ipa
